@@ -24,7 +24,9 @@ local function OnSetText()
     if inst and slot then
         id = tonumber(rawget(_G, "Inst" .. inst .. "Quest" .. slot .. (side == "H" and "_HORDE" or "") .. "_QuestID"))
     end
-    if id and ns.quests[id] then
+    -- before the quest data is loaded every quest ID counts as known; ns.OpenQuest loads the data
+    -- and says so when the quest is not in it after all
+    if id and ns.HasQuest(id) then
         button.ctx = { id = id, aq = inst, slot = slot, faction = side }
         button:Show()
     else
@@ -60,7 +62,8 @@ function AQ.Setup()
     end)
     button:SetScript("OnClick", function(self)
         local ctx = self.ctx
-        if ctx then ns.OpenQuest(ctx.id, ctx) end
+        -- (a data addon that turned out disabled leaves no quest known: the button goes)
+        if ctx and not ns.OpenQuest(ctx.id, ctx) then OnSetText() end
     end)
     button:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -78,6 +81,11 @@ function AQ.Setup()
     if type(rawget(_G, "AQFinishedQuest_OnClick")) == "function" then hooksecurefunc("AQFinishedQuest_OnClick", ns.StatusChanged) end
     return true
 end
+
+-- once the data is loaded, a quest shown that is not in it loses its button
+ns.On("DATA", function()
+    if button and button:IsShown() then OnSetText() end
+end)
 
 -- AtlasQuest loads before us when it is enabled (OptionalDeps); a late load is handled too
 if not AQ.Setup() then

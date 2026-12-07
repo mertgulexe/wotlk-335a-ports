@@ -1,0 +1,15 @@
+## Interface: 30300
+## Title: Quests in Chains (data)
+## Notes: The quest data of Quests in Chains. Loaded when its window first opens.
+## Author: wotlk-335a-ports
+## Version: 2.0.0
+## Dependencies: QuestsInChains
+## LoadOnDemand: 1
+
+Instances.lua
+Quests1.lua
+Quests2.lua
+Quests3.lua
+Quests4.lua
+Quests5.lua
+Sections.lua

@@ -1,5 +1,5 @@
--- UI/ListPanel.lua: the left panel. Search box, instance, faction and sort dropdowns,
--- filters, progress bar and the quest list.
+-- UI/ListPanel.lua: the left panel. Search box, category and section dropdowns, faction and sort
+-- dropdowns, filters, progress bar and the quest list.
 local _, ns = ...
 
 local List = {}
@@ -9,10 +9,10 @@ local ROW_H = 16
 local MENU_ROW_H = 16
 local MENU_ROWS = 18
 local PANEL_W = 230
-local LIST_TOP = 144
+local LIST_TOP = 172
 local SCROLLBAR_W = 24
 local ROW_W = PANEL_W - SCROLLBAR_W
-local LEVEL_W = 40 -- the level column in front of instance names
+local LEVEL_W = 40 -- the level column in front of section names
 
 local DARK_BACKDROP = {
     bgFile = "Interface\\ChatFrame\\ChatFrameBackground",
@@ -25,10 +25,27 @@ local panel
 local rows = {}       -- row buttons
 local data = {}       -- rows of the current list
 local stepCache = {}  -- [filterKey][questID] = { step, steps }
+local countCache = {} -- [cat][key][side] = quests of a section on that side (search's section rows)
+local lowerNames, nameOrder -- the search's index: [questID] = lower-case name; all IDs by name
 
 local NODATA_COLOR = { 0.5, 0.5, 0.5 }
 local SORT_NAMES = { aq = "AtlasQuest order", name = "Name", level = "Level" }
 local SORT_SHORT = { aq = "AtlasQuest", name = "Name", level = "Level" } -- (the button is narrow)
+local CAT_ORDER = {}
+for i, c in ipairs(ns.CATEGORIES) do CAT_ORDER[c.key] = i end
+local EMPTY = {}
+
+local function CurrentCat()
+    local sec = ns.state.section
+    return sec and sec.cat
+end
+
+-- the name of a sort mode: "aq" is AtlasQuest's order in the instances, the data's chain order
+-- ("Default") everywhere else
+local function SortName(mode, short)
+    if mode == "aq" and CurrentCat() ~= "instance" then return "Default" end
+    return (short and SORT_SHORT or SORT_NAMES)[mode] or mode
+end
 
 -- ---------------------------------------------------------------- helpers
 local function SideKey(side) return side == "H" and "h" or "a" end
@@ -54,6 +71,32 @@ function List.ClearCache()
     stepCache = {}
 end
 
+-- the data loaded (or was swapped): the indexes start afresh
+function List.DataChanged()
+    stepCache, countCache = {}, {}
+    lowerNames, nameOrder = nil, nil
+end
+
+-- the search's index, built once: lower-case names, and every quest ID in the order of its name
+local function SearchIndex()
+    if not nameOrder then
+        lowerNames, nameOrder = {}, {}
+        for id, q in pairs(ns.quests) do
+            if q.n then
+                lowerNames[id] = string.lower(q.n)
+                nameOrder[#nameOrder + 1] = id
+            end
+        end
+        local L = lowerNames
+        table.sort(nameOrder, function(a, b)
+            local na, nb = L[a], L[b]
+            if na ~= nb then return na < nb end
+            return a < b
+        end)
+    end
+    return lowerNames, nameOrder
+end
+
 -- step and number of steps of a quest under the current filters (cached)
 function List.Steps(id)
     local key = ns.FilterKey()
@@ -67,6 +110,11 @@ function List.Steps(id)
     end
     if not v then return nil end
     return v[1], v[2]
+end
+
+-- is a search on? (its text without the spaces around it)
+function List.Searching()
+    return ((ns.state.search or ""):match("^%s*(.-)%s*$")) ~= ""
 end
 
 local function Matches(text, needle)
@@ -113,43 +161,102 @@ function List.InstanceOrder()
     return order
 end
 
--- quest rows by name or level; instance rows (a search's instance matches) stay first, in the
--- order of List.InstanceOrder
+-- quest rows by name or level; section rows (a search's section matches) stay first, by category,
+-- the instances in the order of List.InstanceOrder
 local function SortRows(out)
     local mode = ns.db.sort
-    local insts, quests = {}, {}
+    local secs, quests = {}, {}
     for _, r in ipairs(out) do
-        if r.instanceRow then insts[#insts + 1] = r else quests[#quests + 1] = r end
+        if r.sectionRow then secs[#secs + 1] = r else quests[#quests + 1] = r end
     end
-    if #insts > 1 then
+    if #secs > 1 then
         local pos = {}
         for k, i in ipairs(List.InstanceOrder()) do pos[i] = k end
-        table.sort(insts, function(a, b) return pos[a.inst] < pos[b.inst] end)
+        for i, r in ipairs(secs) do r.order = i end
+        table.sort(secs, function(a, b)
+            local ca, cb = CAT_ORDER[a.cat] or 99, CAT_ORDER[b.cat] or 99
+            if ca ~= cb then return ca < cb end
+            if a.cat == "instance" then return pos[a.key] < pos[b.key] end
+            return a.order < b.order
+        end)
     end
     if mode == "name" or mode == "level" then
-        for i, r in ipairs(quests) do r.order = i end
-        local function lname(r) return string.lower(r.title or "") end
+        -- (the lower-case names once per row, not once per comparison: a search can list thousands)
+        local lower = SearchIndex()
+        local Q = ns.quests
+        for i, r in ipairs(quests) do
+            r.order = i
+            local q = r.id and Q[r.id]
+            r.lname = (q and r.title == q.n and lower[r.id]) or string.lower(r.title or "")
+        end
         table.sort(quests, function(a, b)
             if mode == "level" then
-                local qa, qb = a.id and ns.quests[a.id], b.id and ns.quests[b.id]
+                local qa, qb = a.id and Q[a.id], b.id and Q[b.id]
                 local la, lb = qa and (qa.lv or qa.rl) or 999, qb and (qb.lv or qb.rl) or 999
                 if la ~= lb then return la < lb end
                 local ra, rb = qa and qa.rl or 999, qb and qb.rl or 999
                 if ra ~= rb then return ra < rb end
             end
-            local na, nb = lname(a), lname(b)
+            local na, nb = a.lname, b.lname
             if na ~= nb then return na < nb end
             return a.order < b.order
         end)
     end
-    for _, r in ipairs(quests) do insts[#insts + 1] = r end
-    return insts
+    for _, r in ipairs(quests) do secs[#secs + 1] = r end
+    return secs
 end
 
--- the rows of the current list: the selected instance, or the search matches of all the data. A
--- search shows the instances whose name matches (a click opens the instance), then every AtlasQuest
--- row of the shown side whose quest matches, then the other quests of the chains (of the shown side)
--- whose name matches.
+-- the quests of a section on a side (a search's section rows)
+local function SectionCount(cat, key, entry, side)
+    local byCat = countCache[cat]
+    if not byCat then byCat = {} countCache[cat] = byCat end
+    local byKey = byCat[key]
+    if not byKey then byKey = {} byCat[key] = byKey end
+    local n = byKey[side]
+    if not n then
+        n = 0
+        if cat == "instance" then
+            for _ in ipairs(entry[SideKey(side)] or EMPTY) do n = n + 1 end
+        else
+            local Q = ns.quests
+            for _, id in ipairs(entry.q or EMPTY) do
+                local q = Q[id]
+                if q and (q.fa == nil or q.fa == side) then n = n + 1 end
+            end
+        end
+        byKey[side] = n
+    end
+    return n
+end
+List.SectionCount = SectionCount
+
+-- a search's section rows: the instances, zones and sections whose name matches
+local function AddSectionMatches(out, needle, side)
+    for i, inst in ipairs(ns.instances) do
+        if Matches(inst.name, needle) then
+            out[#out + 1] = {
+                sectionRow = true, cat = "instance", key = i, side = side, title = inst.name, label = inst.name,
+                count = SectionCount("instance", i, inst, side),
+            }
+        end
+    end
+    for _, cat in ipairs(ns.SECTION_CATS) do
+        for _, e in ipairs(ns.SectionList(cat) or EMPTY) do
+            local key = ns.SectionKey(cat, e)
+            if key ~= nil and Matches(e.name, needle) then
+                out[#out + 1] = {
+                    sectionRow = true, cat = cat, key = key, side = side, title = e.name, label = e.name,
+                    count = SectionCount(cat, key, e, side),
+                }
+            end
+        end
+    end
+end
+
+-- the rows of the current list: the selected section, or the search matches of all the data. A
+-- search shows the sections whose name matches (a click opens the section), then every AtlasQuest
+-- row of the shown side whose quest matches, then the other quests (of the shown side) whose name
+-- matches. "Available now" has rows of its own, in its own order.
 local function BuildData()
     local out = {}
     local st = ns.state
@@ -165,55 +272,69 @@ local function BuildData()
         }
     end
     if needle ~= "" then
+        AddSectionMatches(out, needle, side)
+        local lower, order = SearchIndex()
+        local find = string.find
         local listed = {}
         for i, inst in ipairs(ns.instances) do
-            if Matches(inst.name, needle) then
-                local n = 0
-                for _, s in ipairs(inst[SideKey(side)] or {}) do n = n + 1 end
-                out[#out + 1] = { instanceRow = true, inst = i, side = side, title = inst.name, label = inst.name, count = n }
-            end
-            for _, s in ipairs(inst[SideKey(side)] or {}) do
-                if s[2] then listed[s[2]] = true end
+            for _, s in ipairs(inst[SideKey(side)] or EMPTY) do
+                local id = s[2]
+                if id then listed[id] = true end
                 local label = Label(inst, side, s[1], s[3])
                 local plain = label:gsub("^%d+%.%s*", "")
-                local q = s[2] and ns.quests[s[2]]
-                if Matches(s[3], needle) or Matches(plain, needle) or (q and Matches(q.n, needle)) then
+                if Matches(s[3], needle) or Matches(plain, needle) or (id and lower[id] and find(lower[id], needle, 1, true)) then
                     Add(i, inst, s, true)
                 end
             end
         end
-        -- quests of the chains that AtlasQuest does not list on this side
-        local extra = {}
-        for id, q in pairs(ns.quests) do
-            if not listed[id] and (q.fa == nil or q.fa == side) and Matches(q.n, needle) and RowShown(id) then
-                extra[#extra + 1] = id
+        -- quests that AtlasQuest does not list on this side, by name
+        local Q = ns.quests
+        for _, id in ipairs(order) do
+            if not listed[id] and find(lower[id], needle, 1, true) then
+                local q = Q[id]
+                if (q.fa == nil or q.fa == side) and RowShown(id) then
+                    out[#out + 1] = {
+                        side = side, id = id, title = q.n, label = q.n, chainOnly = true,
+                        display = q.n .. (q.zn and (" |cff888888- " .. q.zn .. "|r") or ""),
+                    }
+                end
             end
         end
-        table.sort(extra, function(a, b)
-            local na, nb = ns.quests[a].n:lower(), ns.quests[b].n:lower()
-            if na ~= nb then return na < nb end
-            return a < b
-        end)
-        for _, id in ipairs(extra) do
-            local q = ns.quests[id]
-            out[#out + 1] = {
-                side = side, id = id, title = q.n, label = q.n, chainOnly = true,
-                display = q.n .. (q.zn and (" |cff888888- " .. q.zn .. "|r") or ""),
-            }
+        return SortRows(out)
+    end
+    local sec = st.section
+    local cat = sec and sec.cat
+    if cat == "available" then
+        return (ns.AvailableNow())
+    elseif cat == "instance" then
+        local inst = st.instance and ns.instances[st.instance]
+        if inst then
+            for _, s in ipairs(inst[SideKey(side)] or EMPTY) do Add(st.instance, inst, s, false) end
         end
-    elseif st.instance and ns.instances[st.instance] then
-        local inst = ns.instances[st.instance]
-        for _, s in ipairs(inst[SideKey(side)] or {}) do Add(st.instance, inst, s, false) end
+    elseif cat then
+        -- a zone or a category section: its quests of the shown side, under the filters
+        local entry = ns.Section(cat, sec.key)
+        local Q, seen = ns.quests, {}
+        for _, id in ipairs(entry and entry.q or EMPTY) do
+            local q = Q[id]
+            if q and not seen[id] and ns.Counts(id, side) and RowShown(id) then
+                seen[id] = true
+                out[#out + 1] = { id = id, side = side, title = q.n, label = q.n, display = q.n }
+            end
+        end
     end
     return SortRows(out)
 end
 
--- the same row: the same AtlasQuest slot, the same instance (a search's instance rows), or the same
--- quest for rows outside AtlasQuest's lists
+-- the same row: the same AtlasQuest slot, the same section (a search's section rows), or the same
+-- quest for rows outside AtlasQuest's lists (zones, categories, "Available now", a search's quests)
 local function SameRow(a, b)
     if not (a and b) then return false end
-    if a.instanceRow or b.instanceRow then return a.instanceRow and b.instanceRow and a.inst == b.inst end
-    if a.chainOnly or b.chainOnly then return a.chainOnly and b.chainOnly and a.id == b.id end
+    if a.headerRow or b.headerRow then return false end
+    if a.sectionRow or b.sectionRow then
+        return (a.sectionRow and b.sectionRow and a.cat == b.cat and a.key == b.key) and true or false
+    end
+    if not (a.inst and b.inst) then return not a.inst and not b.inst and a.id == b.id end
     return a.inst == b.inst and a.side == b.side and a.slot == b.slot
 end
 List.SameRow = SameRow
@@ -279,6 +400,7 @@ local function MenuUpdate()
                     b.icon:ClearAllPoints()
                     b.icon:SetPoint("LEFT", b, "LEFT", x, 0)
                     b.icon:SetTexture(e.icon)
+                    if e.coords then b.icon:SetTexCoord(e.coords[1], e.coords[2], e.coords[3], e.coords[4]) else b.icon:SetTexCoord(0, 1, 0, 1) end
                     b.icon:Show()
                     x = x + 18
                 else
@@ -320,13 +442,34 @@ local function CreateMenu()
     menu:SetBackdropColor(0.05, 0.05, 0.05, 0.96)
     menu:SetBackdropBorderColor(0.6, 0.6, 0.6, 1)
     menu:Hide()
-    menu:SetScript("OnHide", function() catcher:Hide() end)
+    menu:SetScript("OnHide", function()
+        catcher:Hide()
+        menu.keys:ClearFocus()
+    end)
     menu:SetScript("OnMouseWheel", function(self, delta)
         local bar = _G[menuScroll:GetName() .. "ScrollBar"]
         bar:SetValue(bar:GetValue() - delta * MENU_ROW_H * 3)
     end)
-    -- ESC and the game menu close the menu through a post-hook on CloseMenus (see below): an
-    -- entry in Blizzard's UIMenus table would taint every caller of CloseMenus
+    -- ESC closes the menu and only the menu. The game's ESC (ToggleGameMenu) calls CloseMenus and,
+    -- when that closed none of Blizzard's menus, CloseAllWindows, which would close the window as
+    -- well: the post-hook on CloseMenus (see below) cannot stop that, and an entry in Blizzard's
+    -- UIMenus table would taint every caller of CloseMenus. A focused edit box gets ESC before
+    -- ToggleGameMenu runs, so while the menu is open an invisible edit box of its own has the
+    -- keyboard focus (as with any focused edit box, key bindings wait until the menu closes). It
+    -- loses the focus when the menu closes, or to another edit box (which closes the menu).
+    local keys = CreateFrame("EditBox", nil, menu)
+    menu.keys = keys
+    keys:SetAutoFocus(false)
+    keys:SetFontObject(GameFontHighlightSmall)
+    keys:SetWidth(1)
+    keys:SetHeight(1)
+    keys:SetPoint("TOPLEFT", menu, "TOPLEFT", 0, 0)
+    keys:SetAlpha(0)
+    keys:EnableMouse(false)
+    keys:SetScript("OnEscapePressed", function() List.CloseMenu() end)
+    keys:SetScript("OnEnterPressed", function() List.CloseMenu() end)
+    keys:SetScript("OnEditFocusLost", function() if menu:IsShown() then List.CloseMenu() end end)
+    keys:SetScript("OnTextChanged", function(self) if self:GetText() ~= "" then self:SetText("") end end)
 
     menuScroll = CreateFrame("ScrollFrame", "QuestsInChainsMenuScroll", menu, "FauxScrollFrameTemplate")
     menuScroll:SetPoint("TOPLEFT", menu, "TOPLEFT", 4, -4)
@@ -411,6 +554,7 @@ function List.OpenMenu(anchor, entries, pick, selected)
     menu:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
     catcher:Show()
     menu:Show()
+    menu.keys:SetFocus()
     -- the selected entry in view
     local bar = _G[menuScroll:GetName() .. "ScrollBar"]
     local target = 0
@@ -426,6 +570,7 @@ function List.OpenMenu(anchor, entries, pick, selected)
 end
 
 function List.CloseMenu()
+    if menu then menu.keys:ClearFocus() end
     if menu and menu:IsShown() then menu:Hide() end
     if catcher then catcher:Hide() end
     menuBuild = nil
@@ -454,6 +599,79 @@ local function InstanceEntries()
             text = inst.name, value = i, icon = ns.KIND_ICONS[inst.kind], level = LevelText(inst),
             tooltip = InstanceTooltip(inst),
         }
+    end
+    return entries
+end
+
+local function SectionTooltip(cat, e)
+    local t = { e.name }
+    if e.lr then t[#t + 1] = "Levels " .. e.lr end
+    if cat == "zone" and ns.CONTINENTS[e.cont] then t[#t + 1] = ns.CONTINENTS[e.cont] end
+    t[#t + 1] = #(e.q or EMPTY) .. " quests"
+    return t
+end
+
+-- the zone menu: under continent headers, by name (or by level with the "Level" sort)
+local function ZoneEntries()
+    local order = {}
+    for i in ipairs(ns.zones) do order[#order + 1] = i end
+    local Z = ns.zones
+    table.sort(order, function(a, b)
+        local A, B = Z[a], Z[b]
+        local ca, cb = A.cont or 9, B.cont or 9
+        if ca ~= cb then return ca < cb end
+        if ns.db.sort == "level" then
+            local la, ha = LevelBounds(A)
+            local lb, hb = LevelBounds(B)
+            if la ~= lb then return la < lb end
+            if ha ~= hb then return ha < hb end
+        end
+        return a < b -- (the data's order: by name)
+    end)
+    local entries, lastCont = {}, nil
+    for _, i in ipairs(order) do
+        local z = Z[i]
+        if z.cont ~= lastCont then
+            entries[#entries + 1] = { header = true, text = ns.CONTINENTS[z.cont] or ns.CONTINENTS[#ns.CONTINENTS] }
+            lastCont = z.cont
+        end
+        entries[#entries + 1] = {
+            text = z.name, value = z.id, icon = ns.SectionIcon("zone", z), level = LevelText(z),
+            tooltip = SectionTooltip("zone", z),
+        }
+    end
+    return entries
+end
+
+-- the menu of a category's sections
+local function SectionEntries(cat)
+    if cat == "instance" then return InstanceEntries() end
+    if cat == "zone" then return ZoneEntries() end
+    local entries = {}
+    for _, e in ipairs(ns.SectionList(cat) or EMPTY) do
+        local icon, coords = ns.SectionIcon(cat, e)
+        entries[#entries + 1] = {
+            text = e.name, value = ns.SectionKey(cat, e), icon = icon, coords = coords, level = LevelText(e),
+            tooltip = SectionTooltip(cat, e),
+        }
+    end
+    return entries
+end
+
+local CATEGORY_TIPS = {
+    available = "The quests your character can take now, by zone: your faction, class and race, your level, skills and reputation.",
+    instance = "The quests AtlasQuest lists for each dungeon, raid and battleground.",
+    zone = "Every quest of a zone or city, chain by chain.",
+    class = "The quests of each class.",
+    profession = "The quests of each profession (and of riding).",
+    event = "The quests of the world events.",
+    faction = "The quests that give reputation with a faction.",
+}
+
+local function CategoryEntries()
+    local entries = {}
+    for _, c in ipairs(ns.CATEGORIES) do
+        entries[#entries + 1] = { text = c.name, value = c.key, icon = c.icon, tooltip = { c.name, CATEGORY_TIPS[c.key] } }
     end
     return entries
 end
@@ -501,13 +719,24 @@ end
 local function RowTooltip(self)
     local r = self.data
     if not r then return end
+    if r.headerRow then return end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     local inst = r.inst and ns.instances[r.inst]
-    if r.instanceRow then
-        for i, line in ipairs(InstanceTooltip(inst)) do
+    if r.sectionRow then
+        local e = ns.Section(r.cat, r.key)
+        if not e then GameTooltip:Hide() return end
+        local lines
+        if r.cat == "instance" then lines = InstanceTooltip(e) else lines = SectionTooltip(r.cat, e) table.remove(lines) end
+        for i, line in ipairs(lines) do
             if i == 1 then GameTooltip:AddLine(line, 1, 0.82, 0) else GameTooltip:AddLine(line, 0.8, 0.8, 0.8) end
         end
-        GameTooltip:AddLine(r.count .. " quests listed by AtlasQuest", 0.8, 0.8, 0.8)
+        if r.cat == "instance" then
+            GameTooltip:AddLine(r.count .. " quests listed by AtlasQuest", 0.8, 0.8, 0.8)
+        else
+            local c = ns.Category(r.cat)
+            GameTooltip:AddLine(r.count .. " quests (" .. (ns.FACTION_NAMES[r.side] or "") .. ")", 0.8, 0.8, 0.8)
+            if c then GameTooltip:AddLine(c.name, 0.6, 0.6, 0.6) end
+        end
         GameTooltip:AddLine("Click to show its quests", 0.5, 0.8, 1)
         GameTooltip:Show()
         return
@@ -563,7 +792,8 @@ local function CreateRow(parent, i)
     b:SetScript("OnClick", function(self)
         local r = self.data
         if not r then return end
-        if r.instanceRow then ns.UI.OpenInstance(r.inst) return end
+        if r.headerRow then return end
+        if r.sectionRow then ns.UI.OpenSection(r.cat, r.key) return end
         if IsShiftKeyDown() and r.id and ns.quests[r.id] and ns.InsertQuestLink(r.id) then return end
         ns.UI.SelectRow(r)
     end)
@@ -573,12 +803,46 @@ local function CreateRow(parent, i)
 end
 
 local function RowColor(r)
-    if r.instanceRow then return 1, 0.82, 0 end
+    if r.sectionRow or r.headerRow then return 1, 0.82, 0 end
     if not (r.id and ns.quests[r.id]) then return NODATA_COLOR[1], NODATA_COLOR[2], NODATA_COLOR[3] end
     local cr, cg, cb = ns.QuestColor(r.id)
     return cr, cg, cb
 end
 List.RowColor = RowColor
+
+-- an inline texture for a font string (with texture coordinates: a cut of a 256 x 256 texture)
+local function IconString(icon, coords)
+    if not icon then return "" end
+    if coords then
+        return string.format("|T%s:14:14:0:0:256:256:%d:%d:%d:%d|t ", icon,
+            math.floor(coords[1] * 256 + 0.5), math.floor(coords[2] * 256 + 0.5),
+            math.floor(coords[3] * 256 + 0.5), math.floor(coords[4] * 256 + 0.5))
+    end
+    return "|T" .. icon .. ":14:14|t "
+end
+
+local EMPTY_SECTION = {
+    instance = "Choose an instance above", zone = "Choose a zone above", class = "Choose a class above",
+    profession = "Choose a profession above", event = "Choose a world event above", faction = "Choose a faction above",
+}
+
+-- the text of an empty list
+local function EmptyText()
+    local st = ns.state
+    local needle = (st.search or ""):match("^%s*(.-)%s*$")
+    if needle ~= "" then return "Nothing matches the search" end
+    if not ns.dataLoaded then return "The quest data (" .. ns.DATA_ADDON .. ") is not loaded" end
+    local sec = st.section
+    if not sec then return "Choose a category above" end
+    if sec.cat == "available" then return "No quests to take right now" end
+    if sec.cat == "instance" and not st.instance then return EMPTY_SECTION.instance end
+    if sec.cat ~= "instance" and not ns.Section(sec.cat, sec.key) then
+        if not (ns.SectionList(sec.cat) or EMPTY)[1] then return "No sections in the quest data" end
+        return EMPTY_SECTION[sec.cat] or "Choose a section above"
+    end
+    if ns.db.hideCompleted then return "No quests to show (completed ones are hidden)" end
+    return "No quests to show"
+end
 
 local function UpdateRows()
     FauxScrollFrame_Update(panel.scroll, #data, panel.numRows, ROW_H)
@@ -589,13 +853,17 @@ local function UpdateRows()
         local r = i <= panel.numRows and data[offset + i]
         if r then
             b.data = r
-            if r.instanceRow then
-                -- an instance of a search: its kind icon, level range and name; on the right, its quest count
-                local inst = ns.instances[r.inst]
-                local icon = ns.KIND_ICONS[inst.kind]
-                b.text:SetText((icon and ("|T" .. icon .. ":14:14|t ") or "") .. (inst.lr and (LevelText(inst) .. " ") or "") .. inst.name)
+            if r.sectionRow then
+                -- a section of a search: its icon, level range and name; on the right, its quest count
+                local e = ns.Section(r.cat, r.key) or EMPTY
+                b.text:SetText(IconString(ns.SectionIcon(r.cat, e)) .. (e.lr and (LevelText(e) .. " ") or "") .. (e.name or r.title))
                 b.text:SetTextColor(RowColor(r))
                 b.steps:SetText(tostring(r.count))
+            elseif r.headerRow then
+                -- a zone of "Available now": its name; on the right, its number of quests
+                b.text:SetText(r.title)
+                b.text:SetTextColor(RowColor(r))
+                b.steps:SetText(tostring(r.count or ""))
             else
                 b.text:SetText(r.display or r.label)
                 b.text:SetTextColor(RowColor(r))
@@ -613,11 +881,7 @@ local function UpdateRows()
     end
     if panel.empty then
         if #data == 0 then
-            local st = ns.state
-            local needle = (st.search or ""):match("^%s*(.-)%s*$")
-            if needle ~= "" then panel.empty:SetText("Nothing matches the search")
-            elseif not st.instance then panel.empty:SetText("Choose an instance above")
-            else panel.empty:SetText("No quests to show") end
+            panel.empty:SetText(EmptyText())
             panel.empty:Show()
         else
             panel.empty:Hide()
@@ -645,53 +909,108 @@ function List.ScrollToRow(r)
 end
 
 -- ---------------------------------------------------------------- progress
--- the instance's distinct quests on the shown side that count for the character (ns.Counts: its
--- class and race while "My class/race" is on)
+-- the section's distinct quests on the shown side that count for the character (ns.Counts: its
+-- class and race while "My class/race" is on); "Available now": how many there are
 local function UpdateProgress()
     local bar = panel.progress
     local st = ns.state
-    local inst = st.instance and ns.instances[st.instance]
-    if not inst then
-        bar:SetMinMaxValues(0, 1)
-        bar:SetValue(0)
-        bar.text:SetText("No instance")
-        panel.progressDone, panel.progressTotal = 0, 0
+    local sec = st.section
+    local function Text(text, done, total)
+        bar:SetMinMaxValues(0, math.max(total, 1))
+        bar:SetValue(done)
+        bar.text:SetText(text)
+        panel.progressDone, panel.progressTotal = done, total
+    end
+    if sec and sec.cat == "available" then
+        local _, n = ns.AvailableNow()
+        Text(n == 1 and "1 quest available" or (n .. " quests available"), 0, 0)
         return
     end
+    local ids
+    if sec and sec.cat == "instance" then
+        local inst = st.instance and ns.instances[st.instance]
+        if not inst then Text("No instance", 0, 0) return end
+        ids = {}
+        for _, s in ipairs(inst[SideKey(st.faction)] or EMPTY) do
+            if s[2] then ids[#ids + 1] = s[2] end
+        end
+    else
+        local e = sec and ns.Section(sec.cat, sec.key)
+        if not e then Text(ns.dataLoaded and "No section" or "No data", 0, 0) return end
+        ids = e.q or EMPTY
+    end
     local seen, total, done = {}, 0, 0
-    for _, s in ipairs(inst[SideKey(st.faction)] or {}) do
-        local id = s[2]
-        if id and not seen[id] and ns.Counts(id, st.faction) then
+    for _, id in ipairs(ids) do
+        if not seen[id] and ns.Counts(id, st.faction) then
             seen[id] = true
             total = total + 1
             if ns.completed[id] then done = done + 1 end
         end
     end
-    bar:SetMinMaxValues(0, math.max(total, 1))
-    bar:SetValue(done)
-    bar.text:SetText(done .. " / " .. total .. " completed")
-    panel.progressDone, panel.progressTotal = done, total
+    Text(done .. " / " .. total .. " completed", done, total)
 end
 
 -- ---------------------------------------------------------------- controls
+local function SetButtonIcon(b, icon, coords)
+    if icon then
+        b.icon:SetTexture(icon)
+        if coords then b.icon:SetTexCoord(coords[1], coords[2], coords[3], coords[4]) else b.icon:SetTexCoord(0, 1, 0, 1) end
+        b.icon:Show()
+    else
+        b.icon:Hide()
+    end
+end
+
+-- a dropdown that does nothing in this category: greyed out
+local function SetButtonEnabled(b, on)
+    if on then
+        b:Enable()
+        b.text:SetTextColor(1, 1, 1)
+        b.icon:SetDesaturated(false)
+        b.arrow:Show()
+    else
+        b:Disable()
+        b.text:SetTextColor(0.5, 0.5, 0.5)
+        b.icon:SetDesaturated(true)
+        b.arrow:Hide()
+    end
+end
+
 function List.SyncControls()
     if not panel then return end
     local st = ns.state
-    local inst = st.instance and ns.instances[st.instance]
-    if inst then
-        panel.instButton.text:SetText(inst.name)
-        panel.instButton.level:SetText(LevelText(inst))
-        panel.instButton.icon:SetTexture(ns.KIND_ICONS[inst.kind])
-        panel.instButton.icon:Show()
+    local sec = st.section
+    local cat = sec and sec.cat
+    local c = cat and ns.Category(cat)
+    panel.catButton.text:SetText(c and c.name or "Choose a category")
+    SetButtonIcon(panel.catButton, c and c.icon)
+    local sb = panel.sectionButton
+    local available = cat == "available"
+    -- a search lists all the data, by the sort and the faction, also while "Available now" is the
+    -- category: then those two can be changed
+    local availList = available and not List.Searching()
+    sb.level:SetText("")
+    if available then
+        sb.text:SetText("Your character, level " .. ns.PlayerLevel())
+        SetButtonIcon(sb, ns.playerClass and ns.CLASS_ICON_FILE or c.icon, ns.playerClass and ns.CLASS_ICON_COORDS[ns.playerClass])
     else
-        panel.instButton.text:SetText("Choose an instance")
-        panel.instButton.level:SetText("")
-        panel.instButton.icon:Hide()
+        local e = cat and ns.Section(cat, sec.key)
+        if e then
+            sb.text:SetText(e.name)
+            sb.level:SetText(LevelText(e))
+            SetButtonIcon(sb, ns.SectionIcon(cat, e))
+        else
+            sb.text:SetText(cat and EMPTY_SECTION[cat] and EMPTY_SECTION[cat]:gsub(" above$", "") or "Choose a section")
+            SetButtonIcon(sb, nil)
+        end
     end
+    SetButtonEnabled(sb, not available and cat ~= nil)
     panel.factionButton.text:SetText(ns.FACTION_NAMES[st.faction] or "")
     panel.factionButton.icon:SetTexture(st.faction == "H" and "Interface\\TargetingFrame\\UI-PVP-Horde" or "Interface\\TargetingFrame\\UI-PVP-Alliance")
     panel.factionButton.icon:SetTexCoord(0.05, 0.6, 0.05, 0.6)
-    panel.sortButton.text:SetText("Sort: " .. SORT_SHORT[ns.db.sort])
+    SetButtonEnabled(panel.factionButton, not availList)
+    panel.sortButton.text:SetText(availList and "Sort: Zone" or ("Sort: " .. SortName(ns.db.sort, true)))
+    SetButtonEnabled(panel.sortButton, not availList)
     panel.classCheck:SetChecked(ns.db.myClassOnly)
     panel.hideCheck:SetChecked(ns.db.hideCompleted)
     local text = panel.search:GetText() or ""
@@ -706,6 +1025,14 @@ end
 -- rebuild the list; resetScroll scrolls it back to the top
 function List.Refresh(resetScroll)
     if not panel then return end
+    -- a search on "Available now" may have changed the faction: once it ends, the list is the
+    -- player's own faction's again
+    local sec, st = ns.state.section, ns.state
+    if sec and sec.cat == "available" and ns.playerFaction and st.faction ~= ns.playerFaction and not List.Searching() then
+        st.faction = ns.playerFaction
+        List.ClearCache()
+        if st.root then ns.UI.ShowChain(st.root, st.selected, true) end
+    end
     data = BuildData()
     if resetScroll then
         local bar = _G[panel.scroll:GetName() .. "ScrollBar"]
@@ -750,10 +1077,8 @@ end
 
 function List.Create(parent)
     panel = parent
-    -- default instance: the last used one, or the first
-    if not ns.state.instance then
-        ns.state.instance = (ns.db.lastInstance and ns.InstanceByAQ(ns.db.lastInstance)) or (ns.instances[1] and 1) or nil
-    end
+    -- the default section: the last used one (Core restores it when the data loads)
+    if not ns.state.section and ns.dataLoaded then ns.RestoreSection() end
 
     local label = parent:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     label:SetPoint("TOPLEFT", parent, "TOPLEFT", 2, 0)
@@ -810,37 +1135,76 @@ function List.Create(parent)
     end)
     clear:Hide()
 
-    -- the instance: its level range in front of its name
-    local instButton = CreateDropdown(parent, -38)
-    panel.instButton = instButton
-    instButton.level = instButton:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    instButton.level:SetPoint("LEFT", instButton, "LEFT", 24, 0)
-    instButton.level:SetWidth(LEVEL_W - 4)
-    instButton.level:SetHeight(14)
-    instButton.level:SetJustifyH("LEFT")
-    instButton.text:ClearAllPoints()
-    instButton.text:SetPoint("LEFT", instButton, "LEFT", 24 + LEVEL_W, 0)
-    instButton.text:SetPoint("RIGHT", instButton, "RIGHT", -20, 0)
-    instButton:SetScript("OnClick", function(self)
-        List.OpenMenu(self, InstanceEntries(), function(i)
+    -- the category: "Available now", the instances, the zones and the other sections
+    local catButton = CreateDropdown(parent, -38)
+    panel.catButton = catButton
+    catButton:SetScript("OnClick", function(self)
+        List.OpenMenu(self, CategoryEntries(), function(cat)
             if (ns.state.search or "") ~= "" then ns.state.search = "" end
-            ns.UI.SetInstance(i)
-        end, ns.state.instance)
+            local same = CurrentCat() == cat
+            ns.UI.SetCategory(cat)
+            if same then List.Refresh(true) end -- (the search ended)
+        end, CurrentCat())
     end)
-    instButton:SetScript("OnEnter", function(self)
+    catButton:SetScript("OnEnter", function(self)
+        local c = ns.Category(CurrentCat())
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        local inst = ns.state.instance and ns.instances[ns.state.instance]
-        GameTooltip:AddLine(inst and inst.name or "Instance")
-        if inst and inst.lr then GameTooltip:AddLine("Levels " .. inst.lr, 0.8, 0.8, 0.8) end
-        if inst and inst.ml then GameTooltip:AddLine("Minimum level to enter: " .. inst.ml, 0.8, 0.8, 0.8) end
-        GameTooltip:AddLine("The quests AtlasQuest lists for this instance.", 0.8, 0.8, 0.8, true)
+        GameTooltip:AddLine(c and c.name or "Category")
+        if c then GameTooltip:AddLine(CATEGORY_TIPS[c.key], 0.8, 0.8, 0.8, true) end
         GameTooltip:Show()
     end)
-    instButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    catButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+    -- the section (instance, zone, class, ...): its level range in front of its name
+    local sectionButton = CreateDropdown(parent, -66)
+    panel.sectionButton = sectionButton
+    panel.instButton = sectionButton -- (its 1.x name)
+    sectionButton.level = sectionButton:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    sectionButton.level:SetPoint("LEFT", sectionButton, "LEFT", 24, 0)
+    sectionButton.level:SetWidth(LEVEL_W - 4)
+    sectionButton.level:SetHeight(14)
+    sectionButton.level:SetJustifyH("LEFT")
+    sectionButton.text:ClearAllPoints()
+    sectionButton.text:SetPoint("LEFT", sectionButton, "LEFT", 24 + LEVEL_W, 0)
+    sectionButton.text:SetPoint("RIGHT", sectionButton, "RIGHT", -20, 0)
+    sectionButton:SetScript("OnClick", function(self)
+        local sec = ns.state.section
+        if not sec or sec.cat == "available" then return end
+        local cat = sec.cat
+        List.OpenMenu(self, SectionEntries(cat), function(key)
+            if (ns.state.search or "") ~= "" then ns.state.search = "" end
+            ns.UI.SetSection(cat, key)
+        end, sec.key)
+    end)
+    sectionButton:SetScript("OnEnter", function(self)
+        local sec = ns.state.section
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        if sec and sec.cat == "available" then
+            GameTooltip:AddLine("Available now")
+            GameTooltip:AddLine("The quests your character can take now: your faction, class and race, not above your level and not grey, your skills and reputations. World event quests are not listed.", 0.8, 0.8, 0.8, true)
+        elseif sec and sec.cat == "instance" then
+            local inst = ns.state.instance and ns.instances[ns.state.instance]
+            GameTooltip:AddLine(inst and inst.name or "Instance")
+            if inst and inst.lr then GameTooltip:AddLine("Levels " .. inst.lr, 0.8, 0.8, 0.8) end
+            if inst and inst.ml then GameTooltip:AddLine("Minimum level to enter: " .. inst.ml, 0.8, 0.8, 0.8) end
+            GameTooltip:AddLine("The quests AtlasQuest lists for this instance.", 0.8, 0.8, 0.8, true)
+        else
+            local e = sec and ns.Section(sec.cat, sec.key)
+            if e then
+                for i, line in ipairs(SectionTooltip(sec.cat, e)) do
+                    if i == 1 then GameTooltip:AddLine(line) else GameTooltip:AddLine(line, 0.8, 0.8, 0.8) end
+                end
+            else
+                GameTooltip:AddLine("Section")
+            end
+        end
+        GameTooltip:Show()
+    end)
+    sectionButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
     -- the faction (left) and the sort order (right, wider for its text)
     local split = 95
-    local factionButton = CreateDropdown(parent, -66, 0, split)
+    local factionButton = CreateDropdown(parent, -94, 0, split)
     panel.factionButton = factionButton
     factionButton:SetScript("OnClick", function(self)
         List.OpenMenu(self, {
@@ -848,7 +1212,7 @@ function List.Create(parent)
             { text = "Horde", value = "H", icon = "Interface\\TargetingFrame\\UI-PVP-Horde" },
         }, function(f) ns.UI.SetFaction(f) end, ns.state.faction)
     end)
-    local sortButton = CreateDropdown(parent, -66, split + 4)
+    local sortButton = CreateDropdown(parent, -94, split + 4)
     panel.sortButton = sortButton
     sortButton.icon:Hide()
     sortButton.text:ClearAllPoints()
@@ -856,16 +1220,26 @@ function List.Create(parent)
     sortButton.text:SetPoint("RIGHT", sortButton, "RIGHT", -20, 0)
     sortButton:SetScript("OnClick", function(self)
         List.OpenMenu(self, {
-            { text = SORT_NAMES.aq, value = "aq" }, { text = SORT_NAMES.name, value = "name" }, { text = SORT_NAMES.level, value = "level" },
+            { text = SortName("aq"), value = "aq" }, { text = SORT_NAMES.name, value = "name" }, { text = SORT_NAMES.level, value = "level" },
         }, function(v) ns.UI.SetSort(v) end, ns.db.sort)
     end)
-    SimpleTooltip(sortButton, "Sort", "The order of the quests (AtlasQuest's, by name or by level) and of the instance menu (by level: each expansion's dungeons, raids and battlegrounds from the lowest level up).")
+    sortButton:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("Sort")
+        if CurrentCat() == "available" and not List.Searching() then
+            GameTooltip:AddLine("Available now has its own order: your zone first, then the zones from the lowest level up; in a zone by level.", 0.8, 0.8, 0.8, true)
+        else
+            GameTooltip:AddLine("The order of the quests (AtlasQuest's in the instances, the chains' order (Default) elsewhere, by name or by level) and of the instance and zone menus (by level: from the lowest level up).", 0.8, 0.8, 0.8, true)
+        end
+        GameTooltip:Show()
+    end)
+    sortButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
     local classCheck = CreateFrame("CheckButton", "QuestsInChainsMyClassCheck", parent, "UICheckButtonTemplate")
     panel.classCheck = classCheck
     classCheck:SetWidth(24)
     classCheck:SetHeight(24)
-    classCheck:SetPoint("TOPLEFT", parent, "TOPLEFT", -2, -93)
+    classCheck:SetPoint("TOPLEFT", parent, "TOPLEFT", -2, -121)
     _G[classCheck:GetName() .. "Text"]:SetText("My class/race")
     classCheck:SetHitRectInsets(0, -80, 0, 0)
     classCheck:SetScript("OnClick", function(self) ns.UI.SetMyClassOnly(self:GetChecked() and true or false) end)
@@ -875,7 +1249,7 @@ function List.Create(parent)
     panel.hideCheck = hideCheck
     hideCheck:SetWidth(24)
     hideCheck:SetHeight(24)
-    hideCheck:SetPoint("TOPLEFT", parent, "TOPLEFT", 112, -93)
+    hideCheck:SetPoint("TOPLEFT", parent, "TOPLEFT", 112, -121)
     _G[hideCheck:GetName() .. "Text"]:SetText("Hide completed")
     hideCheck:SetHitRectInsets(0, -90, 0, 0)
     hideCheck:SetScript("OnClick", function(self) ns.UI.SetHideCompleted(self:GetChecked() and true or false) end)
@@ -884,8 +1258,8 @@ function List.Create(parent)
     local progress = CreateFrame("StatusBar", nil, parent)
     panel.progress = progress
     progress:SetHeight(14)
-    progress:SetPoint("TOPLEFT", parent, "TOPLEFT", 2, -122)
-    progress:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -2, -122)
+    progress:SetPoint("TOPLEFT", parent, "TOPLEFT", 2, -150)
+    progress:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -2, -150)
     progress:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
     progress:SetStatusBarColor(0.25, 0.6, 0.25)
     progress:SetMinMaxValues(0, 1)

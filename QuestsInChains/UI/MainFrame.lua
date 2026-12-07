@@ -224,6 +224,8 @@ function UI.Toggle()
 end
 
 function UI.OnShow()
+    -- (shown without ns.Toggle: the data still comes first)
+    if not ns.dataLoaded then ns.EnsureData() end
     ns.QueryIfNeeded()
     if UI.dirty then UI.Refresh(true) end
 end
@@ -235,11 +237,29 @@ function UI.OnHide()
 end
 
 -- ---------------------------------------------------------------- selection
--- the instance shown in the list (nil: none); remembered as the last used one
-function UI.SetInstance(index)
-    ns.state.instance = index
-    if index and ns.instances[index] then ns.db.lastInstance = ns.instances[index].aq end
+-- the section shown in the list: an instance, a zone, a class, a profession, an event, a faction or
+-- "Available now" (key nil: the category's default section); remembered as the last used one
+function UI.SetSection(cat, key)
+    ns.ApplySection(cat, key)
+    -- "Available now" lists the character's own quests: its chains are shown for the player's faction
+    if cat == "available" and ns.playerFaction and ns.state.faction ~= ns.playerFaction then
+        ns.state.faction = ns.playerFaction
+        ns.List.ClearCache()
+        if ns.state.root then UI.ShowChain(ns.state.root, ns.state.selected, true) end
+    end
     ns.List.Refresh(true)
+end
+
+-- the instance shown in the list
+function UI.SetInstance(index)
+    UI.SetSection("instance", index)
+end
+
+-- a category from the category menu: its last (or default) section
+function UI.SetCategory(cat)
+    local sec = ns.state.section
+    if sec and sec.cat == cat then return end
+    UI.SetSection(cat, nil)
 end
 
 function UI.SetFaction(f)
@@ -270,11 +290,16 @@ function UI.SetSort(v)
     ns.List.ScrollToRow(ns.state.row)
 end
 
--- a click on an instance in the search results: the search ends and the instance's quests show
-function UI.OpenInstance(index)
-    if not (index and ns.instances[index]) then return end
+-- a click on a section in the search results (or /qic available): the search ends and the
+-- section's quests show
+function UI.OpenSection(cat, key)
+    if cat ~= "available" and not ns.Section(cat, key) then return end
     ns.state.search = ""
-    UI.SetInstance(index)
+    UI.SetSection(cat, key)
+end
+
+function UI.OpenInstance(index)
+    UI.OpenSection("instance", index)
 end
 
 -- build and show the graph of `root`, with `selected` (default: root) selected
@@ -296,6 +321,7 @@ end
 
 -- a click on a list row
 function UI.SelectRow(row)
+    if row and (row.headerRow or row.sectionRow) then return end -- (not quests)
     ns.state.row = row
     if row and row.id and ns.quests[row.id] then
         UI.ShowChain(row.id, row.id)
@@ -330,6 +356,26 @@ function UI.SelectQuest(id)
     ns.List.ScrollToRow(ns.state.row)
 end
 
+-- the section that shows a quest: AtlasQuest's instance (from AtlasQuest), the current zone or
+-- category section when it lists the quest, the first instance whose AtlasQuest list has it (on the
+-- shown side), the quest's zone, or the first section that lists it; nil keeps the current one
+function UI.SectionForQuest(id, ctx)
+    local inst = ctx and ctx.aq and ns.InstanceByAQ(ctx.aq)
+    if inst then return "instance", inst end
+    local sec = ns.state.section
+    if sec and sec.cat ~= "instance" and sec.cat ~= "available" and ns.SectionHas(sec.cat, sec.key, id) then
+        return sec.cat, sec.key
+    end
+    inst = ns.FirstInstanceOf(id, ns.state.faction)
+    if inst then return "instance", inst end
+    local q = ns.quests[id]
+    local z = q and ns.ZoneByName(q.zn)
+    if z and ns.SectionHas("zone", z.id, id) then return "zone", z.id end
+    local first = ns.SectionsOf(id)[1]
+    if first then return first.cat, first.key end
+    return nil
+end
+
 -- open the window on a quest: from AtlasQuest (ctx = { aq=, slot=, faction= }), the quest log,
 -- or /qic <id>
 function UI.OpenQuest(id, ctx)
@@ -348,11 +394,14 @@ function UI.OpenQuest(id, ctx)
         ns.state.faction = ns.playerFaction
     end
     ns.state.search = ""
-    local inst
-    if ctx.aq then inst = ns.InstanceByAQ(ctx.aq) end
-    if not inst then inst = ns.FirstInstanceOf(id, ns.state.faction) end
-    ns.state.instance = inst
-    if inst then ns.db.lastInstance = ns.instances[inst].aq end
+    local cat, key = UI.SectionForQuest(id, ctx)
+    -- "Available now" shows the player's own faction only (its faction button is off): for a quest of
+    -- the other faction that no section lists, the list moves on to the instances
+    local sec = ns.state.section
+    if not cat and sec and sec.cat == "available" and ns.playerFaction and ns.state.faction ~= ns.playerFaction then
+        cat = "instance"
+    end
+    if cat then ns.ApplySection(cat, key) end
     ns.List.ClearCache()
     ns.List.SyncControls()
     local wasShown = frame:IsShown()
@@ -391,6 +440,21 @@ local function Changed()
 end
 ns.On("STATUS", Changed)
 ns.On("LEVEL", Changed)
+-- the data loaded: Core has restored the saved section
+ns.On("DATA", function()
+    if ns.List.DataChanged then ns.List.DataChanged() end
+    Changed()
+end)
+-- a skill, a reputation or the zone changed: only "Available now" depends on them
+ns.On("AVAILABLE", function()
+    local sec = ns.state.section
+    if not (frame and sec and sec.cat == "available") then return end
+    if frame:IsShown() then
+        ns.List.Refresh()
+    else
+        UI.dirty = true
+    end
+end)
 ns.On("RESET", function()
     if not frame then return end
     UI.RestorePosition()

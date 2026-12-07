@@ -6,12 +6,13 @@ ns.Details = Details
 
 local box, scroll, content
 local W = 250
-local texts, quests, items = {}, {}, {}
-local used = { texts = 0, quests = 0, items = 0 }
+local texts, quests, items, wps = {}, {}, {}, {}
+local used = { texts = 0, quests = 0, items = 0, wps = 0 }
 local y = 0
 Details.lines = {} -- plain text of what is shown, in order (for the tests)
 Details.questRows = {}
 Details.itemRows = {}
+Details.waypointRows = {}
 
 local BACKDROP = {
     bgFile = "Interface\\ChatFrame\\ChatFrameBackground",
@@ -26,14 +27,16 @@ local function Reset()
     for i = 1, #texts do texts[i]:Hide() end
     for i = 1, #quests do quests[i]:Hide() quests[i].questID = nil end
     for i = 1, #items do items[i]:Hide() items[i].itemID = nil end
-    used.texts, used.quests, used.items = 0, 0, 0
+    for i = 1, #wps do wps[i]:Hide() wps[i].place = nil end
+    used.texts, used.quests, used.items, used.wps = 0, 0, 0, 0
     y = 0
-    Details.lines, Details.questRows, Details.itemRows = {}, {}, {}
+    Details.lines, Details.questRows, Details.itemRows, Details.waypointRows = {}, {}, {}, {}
 end
 
 local function Gap(h) y = y + (h or 6) end
 
-local function Text(text, font, r, g, b, indent)
+-- `reserve`: pixels kept free at the right end of the line (for a button there)
+local function Text(text, font, r, g, b, indent, reserve)
     used.texts = used.texts + 1
     local fs = texts[used.texts]
     if not fs then
@@ -46,7 +49,7 @@ local function Text(text, font, r, g, b, indent)
     fs:SetFontObject(_G[font or "GameFontHighlightSmall"] or GameFontHighlightSmall)
     fs:ClearAllPoints()
     fs:SetPoint("TOPLEFT", content, "TOPLEFT", indent, -y)
-    fs:SetWidth(W - indent)
+    fs:SetWidth(W - indent - (reserve or 0))
     fs:SetText(text)
     fs:SetTextColor(r or 1, g or 1, b or 1)
     fs:Show()
@@ -204,6 +207,48 @@ local function ItemRow(id, text, desc)
     return b
 end
 
+-- a small "Waypoint" button at the right end of the line that starts at lineY (Start / End):
+-- a TomTom waypoint to that place. The line's text keeps WAYPOINT_W + 4 free for it.
+local WAYPOINT_W, WAYPOINT_H = 58, 16
+local function WaypointButton(place, title, lineY)
+    used.wps = used.wps + 1
+    local b = wps[used.wps]
+    if not b then
+        b = CreateFrame("Button", nil, content, "UIPanelButtonTemplate")
+        b:SetWidth(WAYPOINT_W)
+        b:SetHeight(WAYPOINT_H)
+        b:SetText("Waypoint")
+        if b.SetNormalFontObject then
+            b:SetNormalFontObject(GameFontNormalSmall)
+            b:SetHighlightFontObject(GameFontHighlightSmall)
+        end
+        b:RegisterForClicks("LeftButtonUp")
+        b:SetScript("OnClick", function(self)
+            if self.place then ns.SetWaypoint(self.place, self.title) end
+        end)
+        b:SetScript("OnEnter", function(self)
+            local p = self.place
+            if not p then return end
+            GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+            GameTooltip:AddLine("TomTom waypoint")
+            GameTooltip:AddLine(string.format("Sets a TomTom waypoint (and its arrow) to %s in %s at %.1f, %.1f.",
+                p[2] or "?", p[3] or "?", p[4], p[5]), 0.8, 0.8, 0.8, true)
+            GameTooltip:Show()
+        end)
+        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        wps[used.wps] = b
+    end
+    b.place, b.title = place, title
+    b.rowY = lineY
+    b:ClearAllPoints()
+    b:SetPoint("TOPLEFT", content, "TOPLEFT", W - WAYPOINT_W, -lineY)
+    b:Show()
+    -- the next line starts below the button too, when the text is shorter than it
+    if y < lineY + WAYPOINT_H + 2 then y = lineY + WAYPOINT_H + 2 end
+    Details.waypointRows[#Details.waypointRows + 1] = b
+    return b
+end
+
 -- rows outside the visible part of the scroll frame are hidden; a row at the edge takes clicks
 -- only on its visible part
 local function Cull()
@@ -228,6 +273,7 @@ local function Cull()
     end
     cull(quests, used.quests)
     cull(items, used.items)
+    cull(wps, used.wps)
 end
 Details.Cull = Cull
 
@@ -248,6 +294,69 @@ local function PlaceText(p)
     if p[4] and p[5] then s = s .. string.format(" (%.1f, %.1f)", p[4], p[5]) end
     return s
 end
+
+-- a waypoint button is offered only when TomTom is there and the place is on the world map
+-- (instances are not) with coordinates; TomTom.lua may be missing from an old TOC
+local function CanWaypoint(p)
+    return p and ns.CanWaypoint and ns.CanWaypoint(p) or false
+end
+
+-- "Start: ..." / "End: ..." with a waypoint button at its right end when one can be set
+local function PlaceLine(label, p, questName)
+    local s = PlaceText(p)
+    if not s then return end
+    if CanWaypoint(p) then
+        local lineY = y
+        Text(label .. s, "GameFontHighlightSmall", 1, 1, 1, 0, WAYPOINT_W + 4)
+        WaypointButton(p, (p[2] or "?") .. " (" .. questName .. ")", lineY)
+    else
+        Text(label .. s, "GameFontHighlightSmall", 1, 1, 1)
+    end
+end
+
+-- reputation standings by their lowest value (the game's thresholds)
+local STANDINGS = {
+    { -42000, "Hated" }, { -6000, "Hostile" }, { -3000, "Unfriendly" }, { 0, "Neutral" },
+    { 3000, "Friendly" }, { 9000, "Honored" }, { 21000, "Revered" }, { 42000, "Exalted" },
+}
+local EXALTED_SPAN = 1000 -- (Exalted ends at 42999)
+-- the standing a value is in: its index in STANDINGS (Hated below -42000 too)
+local function StandingIndex(value)
+    local index = 1
+    for i, s in ipairs(STANDINGS) do
+        if value >= s[1] then index = i end
+    end
+    return index
+end
+local function StandingName(value) return STANDINGS[StandingIndex(value)][2] end
+
+-- a value as text: the standing, and the points into it when it is not the standing's start
+-- ("Friendly 2000/6000": 5000 reputation)
+local function StandingText(value)
+    local i = StandingIndex(value)
+    local s, nextS = STANDINGS[i], STANDINGS[i + 1]
+    local into = value - s[1]
+    if into <= 0 then return s[2] end
+    return string.format("%s %d/%d", s[2], into, nextS and (nextS[1] - s[1]) or EXALTED_SPAN)
+end
+
+-- requiredMinRep / requiredMaxRep: {factionId, value, "Faction name"}. The quest needs at least the
+-- minimum and is gone at the maximum (reputation >= value). Maximums are mostly a standing's start
+-- minus one (8999: below Honored), so the standing named is the one the value leads into.
+local function RepRequirement(r, max)
+    if type(r) ~= "table" or not tonumber(r[2]) then return nil end
+    local faction = r[3] or ("Faction " .. tostring(r[1]))
+    local value = tonumber(r[2])
+    if max then
+        local i = StandingIndex(value + 1)
+        if STANDINGS[i][1] == value + 1 or STANDINGS[i][1] == value then
+            return "Not available at " .. faction .. " " .. STANDINGS[i][2] .. " or above"
+        end
+        return "Not available at " .. faction .. " " .. StandingText(value) .. " or above"
+    end
+    return "Requires " .. faction .. ": " .. StandingText(value)
+end
+Details.RepRequirement = RepRequirement
 
 -- the AtlasQuest slot that gives the texts for a quest: the selected row, else the current
 -- instance, else the first one of the current side, else any
@@ -364,9 +473,17 @@ function Details.Show(id)
         local name = ns.PROFESSION_NAME[q.sk[1]] or ("skill " .. q.sk[1])
         Text("Requires " .. name .. (q.sk[2] > 0 and (" (" .. q.sk[2] .. ")") or ""), "GameFontHighlightSmall", pc[1], pc[2], pc[3])
     end
-    local start, finish = PlaceText(q.st), PlaceText(q.en)
-    if start then Text("Start: " .. start, "GameFontHighlightSmall", 1, 1, 1) end
-    if finish then Text("End: " .. finish, "GameFontHighlightSmall", 1, 1, 1) end
+    local minRep, maxRep = RepRequirement(q.mr), RepRequirement(q.xr, true)
+    if minRep then Text(minRep, "GameFontHighlightSmall", 1, 0.5, 0.25) end
+    if maxRep then Text(maxRep, "GameFontHighlightSmall", 1, 0.5, 0.25) end
+    if q.ev then
+        -- ns.EventOf comes with the 2.0 core; without it the quest still says it is seasonal
+        local ev = ns.EventOf and ns.EventOf(id)
+        local name = type(ev) == "table" and ev.name
+        Text("World event" .. (name and (": " .. name) or ""), "GameFontHighlightSmall", 1, 0.6, 0.85)
+    end
+    PlaceLine("Start: ", q.st, q.n)
+    PlaceLine("End: ", q.en, q.n)
 
     if node then
         local p = node.parents
@@ -375,7 +492,29 @@ function Details.Show(id)
         QuestList(#p.lead >= 2 and "Follows one of:" or "Follows:", p.lead)
         QuestList("Optional lead-in:", p.opt)
     end
-    QuestList("Leads to:", VisibleChildren(id))
+    -- a breadcrumb: an optional quest that only points the way to others. Those are listed here
+    -- and not again under "Leads to:".
+    local crumbFor = {}
+    if type(q.bf) == "table" and #q.bf > 0 then
+        local inData = {}
+        for _, b in ipairs(q.bf) do
+            crumbFor[b] = true
+            if ns.quests[b] then inData[#inData + 1] = b end
+        end
+        if #inData > 0 then QuestList("Breadcrumb: optional, leads to", inData) else Header("Breadcrumb: optional, leads to") end
+        -- targets outside the chain data: name only, not clickable
+        for _, b in ipairs(q.bf) do
+            if not ns.quests[b] then
+                local name = ns.xnames and ns.xnames[b] or ("Quest " .. b)
+                Text("- " .. name .. " (" .. b .. ")", "GameFontHighlightSmall", 0.6, 0.6, 0.6)
+            end
+        end
+    end
+    local children = {}
+    for _, c in ipairs(VisibleChildren(id)) do
+        if not crumbFor[c] then children[#children + 1] = c end
+    end
+    QuestList("Leads to:", children)
     if q.ex or q.xo then
         local ex = {}
         for _, x in ipairs(q.ex or {}) do if ns.quests[x] then ex[#ex + 1] = x end end

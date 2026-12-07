@@ -15,7 +15,8 @@ end
 
 local function Update()
     local id = SelectedQuest()
-    local ok = id and ns.quests[id] and true or false
+    -- before the quest data is loaded every quest ID counts as known (ns.OpenQuest checks it)
+    local ok = id and ns.HasQuest(id) and true or false
     for _, b in ipairs(buttons) do
         if ok and b:GetParent():IsShown() then
             b.questID = id
@@ -37,7 +38,8 @@ local function MakeButton(parent, point, relPoint, x, y)
     b:RegisterForClicks("LeftButtonUp")
     b:SetScript("OnClick", function(self)
         -- the player's own quest: shown for the player's faction
-        if self.questID then ns.OpenQuest(self.questID, { faction = ns.playerFaction }) end
+        -- (a data addon that turned out disabled leaves no quest known: the button goes)
+        if self.questID and not ns.OpenQuest(self.questID, { faction = ns.playerFaction }) then Update() end
     end)
     b:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -68,6 +70,8 @@ function QL.Setup()
     local f = CreateFrame("Frame")
     f:RegisterEvent("QUEST_LOG_UPDATE")
     f:SetScript("OnEvent", Update)
+    -- once the data is loaded, a quest that is not in it loses its button
+    ns.On("DATA", Update)
 end
 
 QL.Setup()

@@ -1,12 +1,12 @@
 ## Interface: 30300
 ## Title: Quests in Chains
-## Notes: Shows the whole quest chain of every AtlasQuest quest: prerequisites, follow-ups and the quests they need.
+## Notes: Shows the whole chain of every quest: prerequisites, follow-ups and the quests they need. By instance, zone, class, profession, world event and faction, and the quests you can take now.
 ## Author: wotlk-335a-ports
-## Version: 1.3.0
-## OptionalDeps: AtlasQuest, Atlas
+## Version: 2.0.0
+## OptionalDeps: AtlasQuest, Atlas, TomTom
 ## SavedVariables: QuestsInChainsDB
+## SavedVariablesPerCharacter: QuestsInChainsCharDB
 
-Data.lua
 Core.lua
 Chain.lua
 UI\MainFrame.lua
@@ -16,3 +16,4 @@ UI\DetailsPanel.lua
 Integration\AtlasQuest.lua
 Integration\QuestLog.lua
 Integration\Minimap.lua
+Integration\TomTom.lua
