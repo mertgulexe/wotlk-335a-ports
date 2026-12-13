@@ -1,4 +1,4 @@
-"""Save this PC's addon options into _Settings, without private data.
+"""Save this PC's game and addon settings into _Settings, without private data.
 
     python export.py                                  one account/realm/character
     python export.py --account A --realm R --character C
@@ -99,7 +99,8 @@ def questie(table):
     # Most of this file is a database cache that Questie rebuilds by itself.
     active = set(table.get("profileKeys", {}).values()) | {"Default"}
     profiles = {
-        name: without("dailyResetTime", "weeklyResetTime", "isInitialLogin")(profile)
+        name: without("dailyResetTime", "weeklyResetTime", "isInitialLogin",
+                      "ldbDisplayText")(profile)  # the last quest message
         for name, profile in table.get("profiles", {}).items()
         if name in active
     }
@@ -164,9 +165,26 @@ IGNORED_ACCOUNT = {"Blizzard_CombatLog"}
 IGNORED_CHARACTER = {"Blizzard_TimeManager", "GlobalIgnoreList", "Questie-335",
                      "QuestsInChains", "TinyDPS"}
 
-# Plain files: which addons are ticked, moved frame positions, key bindings.
-PLAIN_ACCOUNT = ["bindings-cache.wtf"]
-PLAIN_CHARACTER = ["AddOns.txt", "layout-local.txt", "bindings-cache.wtf"]
+# Plain files: which addons are ticked, moved frame positions, key bindings,
+# macros, chat windows.
+PLAIN_ACCOUNT = ["bindings-cache.wtf", "macros-cache.txt"]
+PLAIN_CHARACTER = ["AddOns.txt", "layout-local.txt", "bindings-cache.wtf",
+                   "macros-cache.txt", "chat-cache.txt"]
+
+# Video and sound settings. WTF\Config.wtf also holds the login name and server,
+# so only these are copied. setup.ps1 sets the ones for the FPS fix itself.
+CONFIG_KEPT = re.compile(
+    r"gx\w+|Sound_\w+|hwDetect|videoOptionsVersion|textureFilteringMode|Gamma"
+    r"|componentTextureLevel|shadowLevel|extShadowQuality|farclip|specular"
+    r"|groundEffect\w+|environmentDetail|projectedTextures|weatherDensity"
+    r"|particleDensity|maxFPS\w*|ffx\w+|mouseSpeed|useUiScale|uiScale"
+    r"|checkAddonVersion|showToolsUI|dbCompress", re.I)
+CONFIG_DROPPED = re.compile(
+    r"locale|realm\w*|account\w*|lastCharacterIndex|read\w+|movie|gameTip"
+    r"|timing\w+|gxApi|gxTripleBuffer|Sound_\w*DriverName", re.I)
+
+# Interface options (config-cache.wtf) are all kept, except progress.
+PROGRESS_CVARS = {"trackedQuests", "trackedAchievements", "questLogCollapseFilter"}
 
 
 # ---------------------------------------------------------------------------
@@ -274,6 +292,36 @@ DROPPED = {
 }
 
 
+def config_setting(name):
+    """True to save it, False to leave it out, None if it isn't listed."""
+    if CONFIG_DROPPED.fullmatch(name):
+        return False
+    return True if CONFIG_KEPT.fullmatch(name) else None
+
+
+def interface_option(name):
+    return name not in PROGRESS_CVARS
+
+
+def export_cvars(source, target, keep, unknown):
+    if not source.is_file():
+        return
+    lines = []
+    for line in source.read_bytes().splitlines():
+        match = re.match(rb"SET (\S+) ", line)
+        if not match:
+            continue
+        name = match[1].decode("latin-1")
+        verdict = keep(name)
+        if verdict:
+            lines.append(line + b"\r\n")
+        elif verdict is None:
+            unknown.append(f"{source.name}: {name}")
+    if lines:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"".join(lines))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--wow-root", type=pathlib.Path)
@@ -303,8 +351,13 @@ def main():
     char_dir = account_dir / realm / char
     for sub in ("account", "character"):
         shutil.rmtree(HERE / sub, ignore_errors=True)
+    (HERE / "Config.wtf").unlink(missing_ok=True)
 
     unknown = []
+    export_cvars(wow / "WTF" / "Config.wtf", HERE / "Config.wtf", config_setting, unknown)
+    for source, sub in ((account_dir, "account"), (char_dir, "character")):
+        export_cvars(source / "config-cache.wtf", HERE / sub / "config-cache.wtf",
+                     interface_option, unknown)
     export_scope(account_dir / "SavedVariables", HERE / "account" / "SavedVariables",
                  ACCOUNT, IGNORED_ACCOUNT, names, unknown)
     export_scope(char_dir / "SavedVariables", HERE / "character" / "SavedVariables",
@@ -325,6 +378,7 @@ def main():
         + rb")\b")
     written = [p for sub in ("account", "character")
                for p in (HERE / sub).rglob("*") if p.is_file()]
+    written += [p for p in [HERE / "Config.wtf"] if p.is_file()]
     leaks = [p for p in written if private.search(p.read_bytes())]
     if leaks:
         for path in leaks:

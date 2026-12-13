@@ -48,6 +48,9 @@ These are stock copies, untouched:
 
 This repository is the whole `World of Warcraft\Interface\AddOns` folder: clone it, run the setup script once, and play.
 
+> [!IMPORTANT]
+> **The setup script also applies my personal settings**: key bindings, video, sound and interface options, chat windows and addon options. They suit the way I play, and I don't recommend using them. To get only the addons and their map patch, add `-SkipSettings -SkipFpsFix` in step 2, or tell your AI assistant: **"Set up this repo without the custom/personal configs."**
+
 **1. Get the addons.** If you don't have an `AddOns` folder yet, run this in `World of Warcraft\Interface`:
 
 ```
@@ -72,7 +75,7 @@ If you run these again, ignore "remote origin already exists".
 powershell -ExecutionPolicy Bypass -File .\setup.ps1
 ```
 
-It installs the dungeon map patch and the [saved addon options](#saved-addon-options). It finds your character by itself if this PC has exactly one that has logged in. Otherwise (a new install, or several characters) name it:
+It installs the dungeon map patch, the [fix for FPS stuck at 120](#fps-stuck-at-120) and my [saved settings](#my-saved-settings). It finds your character by itself if this PC has exactly one that has logged in. Otherwise (a new install, or several characters) name it:
 
 ```
 powershell -ExecutionPolicy Bypass -File .\setup.ps1 -Account LOGINNAME -Realm Lordaeron -Character Name
@@ -82,7 +85,8 @@ powershell -ExecutionPolicy Bypass -File .\setup.ps1 -Account LOGINNAME -Realm L
 |---|---|
 | `-DevTools` | Also installs the [developer tools](#developer-tools). |
 | `-ToolsDir <folder>` | Where the developer tools go (default: `wow-addon-tools` in your user folder). |
-| `-SkipSettings` | Leaves your addon options as they are. |
+| `-SkipSettings` | Leaves your game settings, key bindings and addon options as they are. |
+| `-SkipFpsFix` | Doesn't apply the [FPS fix](#fps-stuck-at-120). |
 | `-WowRoot <folder>` | The game folder, if the repository isn't inside it. |
 
 If you downloaded the repository as a ZIP, extract it anywhere inside the game folder and run `setup.ps1` there: it copies the addons into `Interface\AddOns` first. Downloading with git is better, because it lets you update.
@@ -102,24 +106,37 @@ To copy only the map patch by hand, put the two files from `_WDM-patch\enUS` int
 5. Clean up: move leftover downloads (the ZIP, its extracted folder, loose `.MPQ` files) to the Recycle Bin, not permanently delete them.
 6. Say what was installed, what was skipped and that nothing was tested in game.
 
-"Save my addon settings" means: close the game, run `_Settings\export.py`, check the diff for private data, and commit. This repository is public.
+"Set up this repo without the custom/personal configs" means the same, with step 3 run as `setup.ps1 -DevTools -SkipSettings -SkipFpsFix`. Don't copy anything from `_Settings` by hand either.
 
-## Saved addon options
+"Save my settings" means: close the game, run `_Settings\export.py`, check the diff for private data, and commit. This repository is public.
 
-[`_Settings`](_Settings) holds the tickboxes, choices and positions of the addons, so a new install doesn't need them set again:
+## FPS stuck at 120
 
+On some PCs the game sometimes stays at 120 FPS although the monitor can show more. The setup script changes these, without setting an FPS limit:
+
+- in `WTF\Config.wtf`: `gxApi "d3d9ex"`, `gxTripleBuffer "1"`, `timingMethod "2"` and `timingTestError "0"`
+- in Windows' graphics settings for `Wow.exe`: the high performance GPU and optimizations for windowed games
+
+## My saved settings
+
+**These are my own quality-of-life choices, not recommendations.** For example, I don't use most of Questie, so its tracker, objective icons and tooltips are off and I keep it for the quest icons on the map. My key bindings and the rest are just as personal. Skip them with `-SkipSettings`.
+
+[`_Settings`](_Settings) holds them, so that my new installs don't need them set again:
+
+- key bindings and chat windows (and macros, once there are any)
+- the game's video, sound, camera and interface options
 - which addons are enabled (`AddOns.txt`; TomTom, AllStats, Cell and GearScoreLite are off)
-- each addon's options, the moved frame positions and the addon key binding
+- each addon's options and the moved frame positions
 
-Not saved: progress and history, scan and database caches, ignore lists, mail contacts, TinyPad notes, account and character names, and the game's own video, sound and interface options. The character and realm are stored as `{{CHARACTER}}` and `{{REALM}}`.
+Not saved: progress and history, scan and database caches, ignore lists, mail contacts, TinyPad notes, account, character and server names, and the accepted terms of use. The character and realm are stored as `{{CHARACTER}}` and `{{REALM}}`. Action bar contents aren't in these files; the server keeps them.
 
-The setup script copies any file it replaces to `WTF\settings-backup` first. Running it again puts the saved options back, so save yours first if you have changed them since:
+The setup script copies any file it changes to `WTF\settings-backup` first. Running it again puts the saved settings back, so save yours first if you have changed them since:
 
 ```
 python _Settings\export.py
 ```
 
-This needs the game closed and the tools' Python. It copies only what `export.py` lists, and reports anything it doesn't know, such as the options of a newly enabled addon; add it to the list if you want it saved. Some servers keep key bindings themselves and may replace the saved one at login.
+This needs the game closed and the tools' Python. It copies only what `export.py` allows, and reports anything it doesn't know, such as the options of a newly enabled addon; add it to the list if you want it saved. Some servers keep key bindings, interface options and chat windows themselves and may replace the saved ones at login.
 
 ## Developer tools
 
