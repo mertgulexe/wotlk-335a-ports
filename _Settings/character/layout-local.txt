@@ -1,0 +1,15 @@
+Version: 1
+Frame: WorldMapScreenAnchor
+FrameLevel: 0
+Anchor: TOPLEFT
+X: 10
+Y: -118
+W: 1
+H: 1
+Frame: tdpsButtonFrame
+FrameLevel: 3
+Anchor: TOPRIGHT
+X: -268
+Y: -123
+W: 31
+H: 31
