@@ -46,10 +46,7 @@ These are stock copies, untouched:
 
 ## Installing
 
-This repository is the whole `World of Warcraft\Interface\AddOns` folder: clone it, run the setup script once, and play.
-
-> [!IMPORTANT]
-> **The setup script also applies my personal settings**: key bindings, video, sound and interface options, chat windows and addon options. They suit the way I play, and I don't recommend using them. To get only the addons and their map patch, add `-SkipSettings -SkipFpsFix` in step 2, or tell your AI assistant: **"Set up this repo without the custom/personal configs."**
+This repository is the whole `World of Warcraft\Interface\AddOns` folder: clone it, copy the map patch once, and play.
 
 **1. Get the addons.** If you don't have an `AddOns` folder yet, run this in `World of Warcraft\Interface`:
 
@@ -69,90 +66,21 @@ git checkout -f -B main origin/main
 
 If you run these again, ignore "remote origin already exists".
 
-**2. Run the setup script** with the game closed, from inside the `AddOns` folder, in PowerShell:
+**2. Copy the dungeon map patch** (enUS client), from inside the `AddOns` folder. In Command Prompt or PowerShell:
 
 ```
-powershell -ExecutionPolicy Bypass -File .\setup.ps1
+copy "_WDM-patch\enUS\*.MPQ" "..\..\Data\enUS\"
 ```
 
-It installs the dungeon map patch, the [fix for FPS stuck at 120](#fps-stuck-at-120) and my [saved settings](#my-saved-settings). It finds your character by itself if this PC has exactly one that has logged in. Otherwise (a new install, or several characters) name it:
+In Git Bash:
 
 ```
-powershell -ExecutionPolicy Bypass -File .\setup.ps1 -Account LOGINNAME -Realm Lordaeron -Character Name
+cp _WDM-patch/enUS/*.MPQ ../../Data/enUS/
 ```
 
-| Option | What it does |
-|---|---|
-| `-DevTools` | Also installs the [developer tools](#developer-tools). |
-| `-ToolsDir <folder>` | Where the developer tools go (default: `wow-addon-tools` in your user folder). |
-| `-SkipSettings` | Leaves your game settings, key bindings and addon options as they are. |
-| `-SkipFpsFix` | Doesn't apply the [FPS fix](#fps-stuck-at-120). |
-| `-WowRoot <folder>` | The game folder, if the repository isn't inside it. |
+Or copy the two files from `_WDM-patch\enUS` into `World of Warcraft\Data\enUS` in File Explorer.
 
-If you downloaded the repository as a ZIP, extract it anywhere inside the game folder and run `setup.ps1` there: it copies the addons into `Interface\AddOns` first. Downloading with git is better, because it lets you update.
-
-To copy only the map patch by hand, put the two files from `_WDM-patch\enUS` into `World of Warcraft\Data\enUS`.
-
-**3. Start the game.** To update later, close the game and run `git pull` in the `AddOns` folder. If the pull changes files in `_WDM-patch` or `_Settings`, run the setup script again. If it says untracked files would be overwritten, delete the files it lists and run it again.
-
-### Asking an AI assistant to set this up
-
-"Set up this repo" means:
-
-1. Check that the game is closed and is version 3.3.5a (build 12340).
-2. If `AddOns` isn't a git checkout of this repository yet, make it one (step 1 above).
-3. Run `setup.ps1 -DevTools`. If it can't tell which character to use, ask for the login name, realm and character name. Never ask for the password.
-4. Test: run `run_tests.py` in `_DevTools\QuestsInChains` with the tools' Python (see [Developer tools](#developer-tools)).
-5. Clean up: move leftover downloads (the ZIP, its extracted folder, loose `.MPQ` files) to the Recycle Bin, not permanently delete them.
-6. Say what was installed, what was skipped and that nothing was tested in game.
-
-"Set up this repo without the custom/personal configs" means the same, with step 3 run as `setup.ps1 -DevTools -SkipSettings -SkipFpsFix`. Don't copy anything from `_Settings` by hand either.
-
-"Save my settings" means: close the game, run `_Settings\export.py`, check the diff for private data, and commit. This repository is public.
-
-## FPS stuck at 120
-
-On some PCs the game sometimes stays at 120 FPS although the monitor can show more. The setup script changes these, without setting an FPS limit:
-
-- in `WTF\Config.wtf`: `gxApi "d3d9ex"`, `gxTripleBuffer "1"`, `timingMethod "2"` and `timingTestError "0"`
-- in Windows' graphics settings for `Wow.exe`: the high performance GPU and optimizations for windowed games
-
-## My saved settings
-
-**These are my own quality-of-life choices, not recommendations.** For example, I don't use most of Questie, so its tracker, objective icons and tooltips are off and I keep it for the quest icons on the map. My key bindings and the rest are just as personal. Skip them with `-SkipSettings`.
-
-[`_Settings`](_Settings) holds them, so that my new installs don't need them set again:
-
-- key bindings and chat windows (and macros, once there are any)
-- the game's video, sound, camera and interface options
-- which addons are enabled (`AddOns.txt`; TomTom, AllStats, Cell and GearScoreLite are off)
-- each addon's options and the moved frame positions
-
-Not saved: progress and history, scan and database caches, ignore lists, mail contacts, TinyPad notes, account, character and server names, and the accepted terms of use. The character and realm are stored as `{{CHARACTER}}` and `{{REALM}}`. Action bar contents aren't in these files; the server keeps them.
-
-The setup script copies any file it changes to `WTF\settings-backup` first. Running it again puts the saved settings back, so save yours first if you have changed them since:
-
-```
-python _Settings\export.py
-```
-
-This needs the game closed and the tools' Python. It copies only what `export.py` allows, and reports anything it doesn't know, such as the options of a newly enabled addon; add it to the list if you want it saved. Some servers keep key bindings, interface options and chat windows themselves and may replace the saved ones at login.
-
-## Developer tools
-
-`setup.ps1 -DevTools` installs, for working on the addons:
-
-- Lua 5.1.5 (`lua`, `luac`), the version the game runs, and `luacheck` 1.2.0, both added to your `PATH`
-- a Python environment with `lupa` in `<tools folder>\venv`, for the tests and `export.py` (needs Python already installed, 3.14 or 3.13 at the time of writing)
-- the Lua extension for VS Code, if VS Code's `code` command is available
-
-Downloads are checked against fixed checksums. `.luarc.json` and `.luacheckrc` set both linters to Lua 5.1. In PowerShell, with the default tools folder:
-
-```
-luac -p QuestsInChains\Core.lua
-luacheck QuestsInChains
-cd _DevTools\QuestsInChains; & "$env:USERPROFILE\wow-addon-tools\venv\Scripts\python.exe" run_tests.py
-```
+**3. Start the game.** To update later, close the game and run `git pull` in the `AddOns` folder. If the pull changes files in `_WDM-patch`, do step 2 again. If it says untracked files would be overwritten, delete the files it lists and run it again.
 
 ## Requirements
 

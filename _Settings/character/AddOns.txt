@@ -1,4 +1,0 @@
-TomTom: disabled
-AllStats: disabled
-Cell: disabled
-GearScoreLite: disabled
