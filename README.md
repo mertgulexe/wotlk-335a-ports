@@ -20,7 +20,7 @@ A few were ported or fixed to work on the 3.3.5a client. The rest are unmodified
 | AtlasQuest | Thandrenn | **Modified** | Quests you complete are ticked as finished automatically, at login and after each turn-in. Boxes you untick by hand stay unticked. |
 | Cell (r279, WotLK build): raid-style party and raid frames | enderneko; WotLK build by NoM0Re | **Modified** | Minimap button: right-click opens the options window, left-click hides or shows the party/raid frames (not in combat; they come back after `/reload`). |
 | TinyDPS (0.84, the last 3.3.x version) | Sideshow | **Modified** | Middle-click on the window switches between damage and healing. Resetting the data is now Ctrl + middle-click. The window shows Overall (all fights) by default and stays on it after a reset, including the automatic reset when you join a group; upstream switched back to the current fight each time. When you hide the window (minimap button or `/tdps`), it stays hidden, even in combat or after `/reload`, until you show it again the same way. |
-| Questie-335 | Aldori and the original Questie team | **Modified** | Minimap and world-map buttons: left-click hides or shows Questie, and Ctrl + left-click opens or closes the My Journey window. Shift + left-click (options), right-click (menu) and Ctrl + right-click (hide the minimap button) are unchanged. |
+| Questie-335 | Aldori and the original Questie team | **Modified** | Minimap and world-map buttons: left-click hides or shows Questie, and Ctrl + left-click opens or closes the My Journey window. Shift + left-click (options), right-click (menu) and Ctrl + right-click (hide the minimap button) are unchanged. Loads faster at login: the item, NPC, object and quest names for languages other than English are no longer loaded. On a client in another language those names show in English; to get them back, remove the `# ` in front of the four `Localization\lookups\Wotlk\` lines in `Questie-335.toc`. |
 
 ## Made here
 
@@ -80,7 +80,9 @@ cp _WDM-patch/enUS/*.MPQ ../../Data/enUS/
 
 Or copy the two files from `_WDM-patch\enUS` into `World of Warcraft\Data\enUS` in File Explorer.
 
-**3. Start the game.** To update later, close the game and run `git pull` in the `AddOns` folder. If the pull changes files in `_WDM-patch`, do step 2 again. If it says untracked files would be overwritten, delete the files it lists and run it again.
+If that folder already has files named `patch-enUS-M.MPQ` or `patch-enUS-N.MPQ`, skip this step: some HD clients come with their own dungeon map patches under these names, and copying would overwrite them.
+
+**3. Start the game.** To update later, close the game and run `git pull` in the `AddOns` folder. If the pull changes files in `_WDM-patch`, do step 2 again (unless you skipped it). If it says untracked files would be overwritten, delete the files it lists and run it again.
 
 ## Requirements
 
