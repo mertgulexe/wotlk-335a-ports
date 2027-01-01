@@ -196,6 +196,13 @@ local function _InitializeNearestQuestItemButton()
         return
     end
 
+    -- Setting up a secure button is blocked in combat, which happens when logging in or reloading mid-fight.
+    -- Retry with a timer: QuestieCombatQueue has not started yet at this point and would drop the work.
+    if InCombatLockdown() then
+        C_Timer.After(1, _InitializeNearestQuestItemButton)
+        return
+    end
+
     nearestQuestItemButton = CreateFrame("Button", "Questie_NearestQuestItemButton", UIParent, "SecureActionButtonTemplate")
 
     nearestQuestItemButton:SetAttribute("type", "item")
