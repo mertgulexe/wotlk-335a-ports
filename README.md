@@ -82,7 +82,15 @@ Or copy the two files from `_WDM-patch\enUS` into `World of Warcraft\Data\enUS` 
 
 If that folder already has files named `patch-enUS-M.MPQ` or `patch-enUS-N.MPQ`, skip this step: some HD clients come with their own dungeon map patches under these names, and copying would overwrite them.
 
-**3. Start the game.** To update later, close the game and run `git pull` in the `AddOns` folder. If the pull changes files in `_WDM-patch`, do step 2 again (unless you skipped it). If it says untracked files would be overwritten, delete the files it lists and run it again.
+**3. HD client only: copy the character window fix.** Skip this on a normal client: the file is a changed copy of the HD client's own character window, and would give a normal client the wrong window size. From inside the `AddOns` folder, in Command Prompt or PowerShell:
+
+```
+xcopy /I "_HDClient-fix\FrameXML" "..\FrameXML"
+```
+
+Details are under [HD client fix](#hd-client-fix).
+
+**4. Start the game.** To update later, close the game and run `git pull` in the `AddOns` folder. If the pull changes files in `_WDM-patch`, do step 2 again (unless you skipped it), and the same for `_HDClient-fix` and step 3. If it says untracked files would be overwritten, delete the files it lists and run it again.
 
 ## Requirements
 
@@ -92,6 +100,12 @@ If that folder already has files named `patch-enUS-M.MPQ` or `patch-enUS-N.MPQ`,
 - `patch-enUS-N.MPQ`: optional cave and mine maps (beta).
 
 For other client languages, get `patch-<locale>-M.MPQ` and `patch-<locale>-N.MPQ` from **[Trimitor/WDM-patch](https://github.com/Trimitor/WDM-patch)** (Releases) and put them in `Data\<locale>\`. WDM's original source is [Trimitor/WDM-addons](https://github.com/Trimitor/WDM-addons). Without the map patch, AtlasLootRevival still works, but its Classic and TBC instances show no map.
+
+## HD client fix
+
+[`_HDClient-fix/FrameXML/CharacterFrame.lua`](_HDClient-fix/FrameXML/CharacterFrame.lua) (awaiting in-game test) is for 3.3.5a HD clients whose `patch-enUS-9.MPQ` resizes the character window (its `CharacterFrame.lua` has a function called `characterframe_toggle_size`). On those clients, opening or closing the character window in combat could show "Interface action failed because of an AddOn", for example with the HD client's own UnitFrameLayers addon. The window is now resized before the code that addons can affect, so the game no longer blocks it. Nothing else is changed.
+
+It goes into `World of Warcraft\Interface\FrameXML\` (step 3 above). To undo it, delete `CharacterFrame.lua` from that folder.
 
 ## Disclaimer
 
