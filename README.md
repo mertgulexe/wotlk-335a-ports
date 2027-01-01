@@ -88,7 +88,7 @@ If that folder already has files named `patch-enUS-M.MPQ` or `patch-enUS-N.MPQ`,
 xcopy /I "_HDClient-fix\FrameXML" "..\FrameXML"
 ```
 
-Details are under [HD client fix](#hd-client-fix).
+If the game is running, close it and start it again: `/reload` does not pick up new files. Details are under [HD client fix](#hd-client-fix).
 
 **4. Start the game.** To update later, close the game and run `git pull` in the `AddOns` folder. If the pull changes files in `_WDM-patch`, do step 2 again (unless you skipped it), and the same for `_HDClient-fix` and step 3. If it says untracked files would be overwritten, delete the files it lists and run it again.
 
@@ -103,7 +103,7 @@ For other client languages, get `patch-<locale>-M.MPQ` and `patch-<locale>-N.MPQ
 
 ## HD client fix
 
-[`_HDClient-fix/FrameXML/CharacterFrame.lua`](_HDClient-fix/FrameXML/CharacterFrame.lua) (awaiting in-game test) is for 3.3.5a HD clients whose `patch-enUS-9.MPQ` resizes the character window (its `CharacterFrame.lua` has a function called `characterframe_toggle_size`). On those clients, opening or closing the character window in combat could show "Interface action failed because of an AddOn", for example with the HD client's own UnitFrameLayers addon. The window is now resized before the code that addons can affect, so the game no longer blocks it. Nothing else is changed.
+[`_HDClient-fix/FrameXML/CharacterFrame.lua`](_HDClient-fix/FrameXML/CharacterFrame.lua) is for 3.3.5a HD clients whose `patch-enUS-9.MPQ` resizes the character window (its `CharacterFrame.lua` has a function called `characterframe_toggle_size`). On those clients, opening or closing the character window in combat could show "Interface action failed because of an AddOn", for example with the HD client's own UnitFrameLayers addon. The window is now resized before the code that addons can affect, so the game no longer blocks it. Nothing else is changed.
 
 It goes into `World of Warcraft\Interface\FrameXML\` (step 3 above). To undo it, delete `CharacterFrame.lua` from that folder.
 
