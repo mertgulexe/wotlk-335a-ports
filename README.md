@@ -82,7 +82,7 @@ Or copy the two files from `_WDM-patch\enUS` into `World of Warcraft\Data\enUS` 
 
 If that folder already has files named `patch-enUS-M.MPQ` or `patch-enUS-N.MPQ`, skip this step: some HD clients come with their own dungeon map patches under these names, and copying would overwrite them.
 
-**3. HD client only: copy the character window and quest map fixes.** Skip this on a normal client: one of the two files is a changed copy of the HD client's own character window, and would give a normal client the wrong window size. From inside the `AddOns` folder, in Command Prompt or PowerShell:
+**3. HD client only: copy the character window and world map fixes.** Skip this on a normal client: one of the two files is a changed copy of the HD client's own character window, and would give a normal client the wrong window size. From inside the `AddOns` folder, in Command Prompt or PowerShell:
 
 ```
 xcopy /I "_HDClient-fix\FrameXML" "..\FrameXML"
@@ -105,7 +105,7 @@ For other client languages, get `patch-<locale>-M.MPQ` and `patch-<locale>-N.MPQ
 
 **Character window:** [`_HDClient-fix/FrameXML/CharacterFrame.lua`](_HDClient-fix/FrameXML/CharacterFrame.lua) is for 3.3.5a HD clients whose `patch-enUS-9.MPQ` resizes the character window (its `CharacterFrame.lua` has a function called `characterframe_toggle_size`). On those clients, opening or closing the character window in combat could show "Interface action failed because of an AddOn", for example with the HD client's own UnitFrameLayers addon. The window is now resized before the code that addons can affect, so the game no longer blocks it. Nothing else is changed.
 
-**Quest map:** [`_HDClient-fix/FrameXML/QuestInfo.lua`](_HDClient-fix/FrameXML/QuestInfo.lua) is Blizzard's own file from `patch-enUS-3.MPQ` with one line changed. Ticking or unticking "Show Quest Objectives" on the world map in combat could show the same message: Blizzard's code kept a temporary value in a global variable (`bottomShownFrame`), where an addon could affect it. The variable is now local. Awaiting in-game test.
+**World map:** [`_HDClient-fix/FrameXML/WorldMapFrame.lua`](_HDClient-fix/FrameXML/WorldMapFrame.lua) is Blizzard's own file from `patch-enUS-3.MPQ` with two lines changed. Ticking or unticking "Show Quest Objectives" on the world map in combat could show the same message. The HD client's CompactRaidFrame addon leaves values behind in Blizzard's shared dropdown menu, and the map read them at login, which later made the game block the map in combat. The two calls that could pass this on now go through Blizzard's `securecall`, which keeps it away from the map. Tested in game.
 
 Both go into `World of Warcraft\Interface\FrameXML\` (step 3 above). To undo one, delete its file from that folder and restart the game.
 
